@@ -246,7 +246,18 @@ fn python_exists(python: &Path) -> bool {
     if python.components().count() == 1
         && let Some(path_var) = std::env::var_os("PATH")
     {
-        return std::env::split_paths(&path_var).any(|dir| dir.join(python).is_file());
+        return std::env::split_paths(&path_var).any(|dir| {
+            let candidate = dir.join(python);
+            #[cfg(windows)]
+            {
+                candidate.is_file()
+                    || (python.extension().is_none() && candidate.with_extension("exe").is_file())
+            }
+            #[cfg(not(windows))]
+            {
+                candidate.is_file()
+            }
+        });
     }
     false
 }
@@ -785,7 +796,7 @@ impl NaraSar {
             + Duration::from_secs(audio_secs.saturating_mul(TRANSCRIBE_SECONDS_PER_AUDIO_SECOND))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn worker_pid(&self) -> Option<u32> {
         self.worker.as_ref().map(|worker| worker.child.id())
     }
@@ -830,7 +841,11 @@ mod tests {
     }
 
     fn find_system_python() -> PathBuf {
-        for candidate in ["python3", "python"] {
+        #[cfg(windows)]
+        let candidates = ["python.exe", "python3.exe"];
+        #[cfg(not(windows))]
+        let candidates = ["python3", "python"];
+        for candidate in candidates {
             if let Some(paths) = std::env::var_os("PATH") {
                 for dir in std::env::split_paths(&paths) {
                     let full = dir.join(candidate);
@@ -973,6 +988,7 @@ while True:
         let root = temp_dir("warm");
         let cfg = mock_config(&root, ECHO_MOCK_WORKER);
         let mut nara = NaraSar::load_with(&selection(), cfg).unwrap();
+        #[cfg(unix)]
         let pid = nara.worker_pid().expect("spawned pid");
         nara.prewarm().unwrap();
 

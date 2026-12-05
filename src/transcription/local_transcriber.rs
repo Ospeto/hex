@@ -724,7 +724,7 @@ impl GgufLocal {
         Ok(timed)
     }
 
-    pub fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
+    fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
         let run = |this: &mut Self| {
             this.session
                 .transcribe_chunked(samples, &this.options, this.max_audio_samples)
@@ -766,6 +766,20 @@ impl WarmLocal {
         &mut self,
         selection: &TranscriptionSelection,
     ) -> Result<&mut LocalTranscriber> {
+        if let Some(LocalTranscriber {
+            backend: LocalBackend::NaraSar(nara),
+        }) = &mut self.active
+            && selection.model == TranscriptionModelId::NaraSar
+        {
+            if !nara.matches_selection(selection) {
+                nara.prewarm()?;
+                nara.set_selection(selection.clone());
+            }
+            return Ok(self
+                .active
+                .as_mut()
+                .expect("activated transcriber must be available"));
+        }
         if !self
             .active
             .as_ref()

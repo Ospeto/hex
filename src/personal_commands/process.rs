@@ -316,12 +316,15 @@ fn own_process_group(command: &mut Command) {
     // The direct child also ends with the thread that starts it (the script
     // worker), so it never outlives a Hex that stopped without cleaning up.
     #[cfg(target_os = "linux")]
-    // SAFETY: `prctl` is async-signal-safe and touches only the child.
-    unsafe {
-        command.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            Ok(())
-        });
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `prctl` is async-signal-safe and touches only the child.
+        unsafe {
+            command.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
     }
 }
 
