@@ -31,6 +31,8 @@ pub mod linux;
 pub mod live_transcribe;
 pub mod log;
 pub mod mic;
+#[cfg(test)]
+mod out_dir;
 pub mod page;
 pub mod permissions;
 pub mod phone;
