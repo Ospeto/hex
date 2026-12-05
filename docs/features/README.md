@@ -321,7 +321,8 @@ Choose a supported language              // setup.language-conditioning; macOS +
 │   Whisper turbo also offer it
 ├── Norwegian -> NB-Whisper Medium, always with the `no` hint (Bokmål is all
 │   Hex measured); stock Whisper turbo also offers it (#1150)
-└── Bangla -> Whisper only, with the `bn` hint; Auto lets Whisper guess per clip
+├── Bangla -> Whisper only, with the `bn` hint; Auto lets Whisper guess per clip
+└── Burmese -> Nara SAR (warm local Python sidecar, Burmese/English/mixed, Apache-2.0) recommended; Whisper turbo also offers `my`
 ```
 
 Whisper and Qwen3-ASR (including QwenCleo) read the shared

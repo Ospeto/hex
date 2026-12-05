@@ -9,13 +9,24 @@ use crate::app_settings::TranscriptionDevice;
 use crate::transcription::gguf_session::OfflineGgufSession;
 use crate::transcription::gpu_health;
 use crate::transcription::models::{
-    TranscriptionSelection, download_with_progress, model_path, validate,
+    ModelRuntime, TranscriptionModelId, TranscriptionSelection, download_with_progress, model_path,
+    validate,
 };
+use crate::transcription::nara_sar::NaraSar;
 
 /// A word or segment's start and end (ms from the clip's start) and text.
 pub type TimedSpan = (i64, i64, String);
 
 pub struct LocalTranscriber {
+    backend: LocalBackend,
+}
+
+enum LocalBackend {
+    Gguf(Box<GgufLocal>),
+    NaraSar(Box<NaraSar>),
+}
+
+struct GgufLocal {
     session: OfflineGgufSession,
     selection: TranscriptionSelection,
     options: RunOptions,
@@ -62,6 +73,11 @@ pub(crate) fn device() -> TranscriptionDevice {
 
 pub fn install(selection: &TranscriptionSelection, canceled: &AtomicBool) -> Result<()> {
     let model = validate(selection)?;
+    if matches!(model.runtime, ModelRuntime::NaraSar) {
+        let config = crate::transcription::nara_sar::require_ready()?;
+        println!("{} is ready at {}", model.name, config.model_dir.display());
+        return Ok(());
+    }
     let downloaded = AtomicU64::new(0);
     println!("Installing {} ({})...", model.name, model.size_label());
     let path = download_with_progress(model, canceled, &downloaded)?;
@@ -210,11 +226,21 @@ pub fn transcribe_wav_with_selection(
     path: &Path,
     selection: &TranscriptionSelection,
 ) -> Result<String> {
-    let samples = read_wav_for_parakeet(path)?;
+    let samples = if selection.model == TranscriptionModelId::NaraSar {
+        read_wav_mono(path)?
+    } else {
+        read_wav_for_parakeet(path)?
+    };
     LocalTranscriber::load(selection)?.transcribe(&samples)
 }
 
 pub fn read_wav_for_parakeet(path: &Path) -> Result<Vec<f32>> {
+    let mut samples = read_wav_mono(path)?;
+    crate::dictation::pad_for_parakeet(&mut samples);
+    Ok(samples)
+}
+
+fn read_wav_mono(path: &Path) -> Result<Vec<f32>> {
     let mut reader = hound::WavReader::open(path)
         .wrap_err_with(|| format!("could not open {}", path.display()))?;
     let spec = reader.spec();
@@ -236,25 +262,139 @@ pub fn read_wav_for_parakeet(path: &Path) -> Result<Vec<f32>> {
         .chunks(channels)
         .map(|frame| frame.iter().sum::<f32>() / channels as f32)
         .collect::<Vec<_>>();
-    let mut samples = crate::dictation::resample_for_parakeet(&mono, spec.sample_rate);
-    crate::dictation::pad_for_parakeet(&mut samples);
-    Ok(samples)
+    Ok(crate::dictation::resample_for_parakeet(
+        &mono,
+        spec.sample_rate,
+    ))
 }
 
 impl LocalTranscriber {
-    /// Loads and prewarms `selection` where Settings › Speech engine says:
-    /// on Auto a GPU unless it failed before under its current driver
-    /// ([`gpu_health`], #856), on GPU the best GPU, on CPU the CPU. A GPU load
-    /// or prewarm that fails retries on the CPU, and when the CPU works the
-    /// GPU is remembered as failed.
     pub fn load(selection: &TranscriptionSelection) -> Result<Self> {
-        let loaded = Self::load_where(selection)?;
+        let definition = validate(selection)?;
+        if matches!(definition.runtime, ModelRuntime::NaraSar) {
+            return NaraSar::load(selection).map(|nara| Self {
+                backend: LocalBackend::NaraSar(Box::new(nara)),
+            });
+        }
+        let loaded = GgufLocal::load_where(selection)?;
         gpu_health::set_auto_on_cpu(
             loaded.preference == TranscriptionDevice::Auto && loaded.gpu.is_none(),
         );
-        Ok(loaded)
+        Ok(Self {
+            backend: LocalBackend::Gguf(Box::new(loaded)),
+        })
     }
 
+    pub(crate) fn stream_options(&self) -> Option<&transcribe_cpp::StreamOptions> {
+        match &self.backend {
+            LocalBackend::Gguf(model) => model.stream.as_ref(),
+            LocalBackend::NaraSar(_) => None,
+        }
+    }
+
+    pub(crate) fn with_stream<R>(
+        &mut self,
+        stream_options: &transcribe_cpp::StreamOptions,
+        cancel: &transcribe_cpp::CancelToken,
+        drive: impl FnOnce(&mut transcribe_cpp::Stream<'_>) -> R,
+    ) -> transcribe_cpp::Result<R> {
+        match &mut self.backend {
+            LocalBackend::Gguf(model) => {
+                model
+                    .session
+                    .with_stream(&model.options, stream_options, cancel, drive)
+            }
+            LocalBackend::NaraSar(_) => Err(transcribe_cpp::Error::NotImplemented(
+                "Nara SAR does not support live streaming".into(),
+            )),
+        }
+    }
+
+    pub(crate) fn gguf_selection(&self) -> Option<&TranscriptionSelection> {
+        match &self.backend {
+            LocalBackend::Gguf(model) => Some(&model.selection),
+            LocalBackend::NaraSar(model) => Some(model.selection()),
+        }
+    }
+
+    pub(crate) fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
+        match &self.backend {
+            LocalBackend::Gguf(model) => &model.selection == selection,
+            LocalBackend::NaraSar(model) => model.matches_selection(selection),
+        }
+    }
+
+    pub(crate) fn prewarm(&mut self) -> Result<()> {
+        match &mut self.backend {
+            LocalBackend::Gguf(model) => model.prewarm(),
+            LocalBackend::NaraSar(model) => model.prewarm(),
+        }
+    }
+
+    pub(crate) fn transcribe_clip(&mut self, mut samples: Vec<f32>) -> Result<String> {
+        match &mut self.backend {
+            LocalBackend::Gguf(model) => {
+                crate::dictation::pad_for_parakeet(&mut samples);
+                model.transcribe(&samples)
+            }
+            LocalBackend::NaraSar(model) => model.transcribe(&samples),
+        }
+    }
+
+    pub fn device_label(&self) -> &str {
+        match &self.backend {
+            LocalBackend::Gguf(model) => &model.device_label,
+            LocalBackend::NaraSar(_) => "Nara SAR (Python CPU)",
+        }
+    }
+
+    pub fn transcribe_words(&mut self, samples: &[f32]) -> Result<(String, Vec<TimedSpan>)> {
+        match &mut self.backend {
+            LocalBackend::Gguf(model) => model.transcribe_words(samples),
+            LocalBackend::NaraSar(model) => Ok((model.transcribe(samples)?, Vec::new())),
+        }
+    }
+
+    pub(crate) fn transcribe_segments(
+        &mut self,
+        mut samples: Vec<f32>,
+    ) -> Result<crate::transcription::transcript::Transcript> {
+        match &mut self.backend {
+            LocalBackend::Gguf(model) => {
+                crate::dictation::pad_for_parakeet(&mut samples);
+                model.timed(&samples)
+            }
+            LocalBackend::NaraSar(model) => Ok(crate::transcription::transcript::Transcript {
+                text: model.transcribe(&samples)?,
+                segments: Vec::new(),
+                words: Vec::new(),
+            }),
+        }
+    }
+
+    pub fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
+        match &mut self.backend {
+            LocalBackend::Gguf(model) => model.transcribe(samples),
+            LocalBackend::NaraSar(model) => model.transcribe(samples),
+        }
+    }
+
+    fn preference(&self) -> TranscriptionDevice {
+        match &self.backend {
+            LocalBackend::Gguf(model) => model.preference,
+            LocalBackend::NaraSar(_) => TranscriptionDevice::Cpu,
+        }
+    }
+
+    fn gpu_full(&self) -> bool {
+        match &self.backend {
+            LocalBackend::Gguf(model) => model.gpu_full,
+            LocalBackend::NaraSar(_) => false,
+        }
+    }
+}
+
+impl GgufLocal {
     fn load_where(selection: &TranscriptionSelection) -> Result<Self> {
         let backend = init_backends()?;
         let preference = device();
@@ -431,33 +571,7 @@ impl LocalTranscriber {
         }
     }
 
-    pub(crate) fn stream_options(&self) -> Option<&transcribe_cpp::StreamOptions> {
-        self.stream.as_ref()
-    }
-
-    pub(crate) fn with_stream<R>(
-        &mut self,
-        stream_options: &transcribe_cpp::StreamOptions,
-        cancel: &transcribe_cpp::CancelToken,
-        drive: impl FnOnce(&mut transcribe_cpp::Stream<'_>) -> R,
-    ) -> transcribe_cpp::Result<R> {
-        self.session
-            .with_stream(&self.options, stream_options, cancel, drive)
-    }
-
-    /// The selection this model was loaded for, so the transcription engine
-    /// can say which model it holds.
-    pub(crate) fn gguf_selection(&self) -> Option<&TranscriptionSelection> {
-        Some(&self.selection)
-    }
-
-    pub(crate) fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
-        &self.selection == selection
-    }
-
-    /// Brings an idle model's weights back before audio arrives, as loading
-    /// does; a model that ran recently is already warm.
-    pub(crate) fn prewarm(&mut self) -> Result<()> {
+    fn prewarm(&mut self) -> Result<()> {
         if self.session.ran_recently() {
             return Ok(());
         }
@@ -465,20 +579,10 @@ impl LocalTranscriber {
             .wrap_err("could not prewarm transcription model")
     }
 
-    /// Transcribes a complete 16 kHz clip, padded as a dictation's clip is.
-    pub(crate) fn transcribe_clip(&mut self, mut samples: Vec<f32>) -> Result<String> {
-        crate::dictation::pad_for_parakeet(&mut samples);
-        self.transcribe(&samples)
-    }
-
-    pub fn device_label(&self) -> &str {
-        &self.device_label
-    }
-
     /// Text and word times (ms from the clip's start) for a capture, in
     /// chunks the model takes whole. A model without word times gives its
     /// segments instead.
-    pub fn transcribe_words(&mut self, samples: &[f32]) -> Result<(String, Vec<TimedSpan>)> {
+    fn transcribe_words(&mut self, samples: &[f32]) -> Result<(String, Vec<TimedSpan>)> {
         let transcript = self.timed(samples)?;
         let spans = if transcript.words.is_empty() {
             transcript.segments
@@ -490,16 +594,6 @@ impl LocalTranscriber {
             .map(|word| (word.start_ms, word.end_ms, word.text))
             .collect();
         Ok((transcript.text, words))
-    }
-
-    /// One meeting chunk with segment and word timings, padded as dictation
-    /// pads a clip.
-    pub(crate) fn transcribe_segments(
-        &mut self,
-        mut samples: Vec<f32>,
-    ) -> Result<crate::transcription::transcript::Transcript> {
-        crate::dictation::pad_for_parakeet(&mut samples);
-        self.timed(&samples)
     }
 
     /// Text, segments, and words, in chunks the model takes whole.
@@ -721,7 +815,7 @@ impl ModelSwap {
     fn target(&self) -> (&TranscriptionSelection, TranscriptionDevice) {
         self.ready
             .as_ref()
-            .map(|(selection, model)| (selection, model.preference))
+            .map(|(selection, model)| (selection, model.preference()))
             .or(self
                 .reload
                 .as_ref()
@@ -749,11 +843,11 @@ impl ModelSwap {
     /// because the running model fills the GPU: then it is dropped, and the
     /// engine reloads the selection once its own model is gone.
     fn place(&mut self, selection: TranscriptionSelection, transcriber: LocalTranscriber) {
-        if transcriber.gpu_full {
+        if transcriber.gpu_full() {
             tracing::info!(
                 "the GPU has no room for the new model beside the running one; loading it in its place"
             );
-            let device = transcriber.preference;
+            let device = transcriber.preference();
             drop(transcriber);
             self.ready = None;
             self.reload = Some((selection, device));
@@ -821,7 +915,7 @@ impl ModelSwap {
     pub(crate) fn take_ready(&mut self) -> Option<LocalTranscriber> {
         let (selection, transcriber) = self.ready.take()?;
         self.loaded = selection;
-        self.device = transcriber.preference;
+        self.device = transcriber.preference();
         Some(transcriber)
     }
 

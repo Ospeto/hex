@@ -1009,7 +1009,11 @@ pub(super) fn input_source_rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<E
                     .filter_map(|model| {
                         let fallback = ui.settings.transcription_for_model(model.id).language;
                         if !model.available()
-                            || !matches!(model.runtime, transcription_models::ModelRuntime::Gguf(_))
+                            || !matches!(
+                                model.runtime,
+                                transcription_models::ModelRuntime::Gguf(_)
+                                    | transcription_models::ModelRuntime::NaraSar
+                            )
                             || !ui.picker.installed(model, &fallback)
                         {
                             return None;

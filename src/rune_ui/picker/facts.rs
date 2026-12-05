@@ -209,7 +209,7 @@ pub(super) fn to_download(entry: &Entry) -> u64 {
 pub(super) fn size_text(def: &ModelDefinition) -> String {
     match def.runtime {
         ModelRuntime::AppleSpeech => tr("Managed by macOS").into(),
-        ModelRuntime::Gguf(_) => def.size_label(),
+        ModelRuntime::Gguf(_) | ModelRuntime::NaraSar => def.size_label(),
     }
 }
 
@@ -250,6 +250,7 @@ pub(super) fn blurb(def: &ModelDefinition) -> &'static str {
         M::NbWhisperMedium => tr("Whisper, tuned for Norwegian by its National Library"),
         M::GraniteSpeech5 => tr("IBM's model for seven languages, with punctuation"),
         M::AppleSpeech => tr("Apple's speech recognition, kept up to date by macOS"),
+        M::NaraSar => tr("Burmese, English, and mixed speech offline. Powered by Nara SAR"),
         M::Custom(_) => "",
     }
 }

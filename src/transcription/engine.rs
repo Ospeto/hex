@@ -672,10 +672,9 @@ impl TranscriptionEngine {
             clip,
             Box::new(|model, clip| {
                 // Labs › Skip long pauses, asked as the run starts.
-                let mut clip = whole_clip(clip, crate::labs::skip_pauses());
-                crate::dictation::pad_for_parakeet(&mut clip);
+                let clip = whole_clip(clip, crate::labs::skip_pauses());
                 model
-                    .transcribe(&clip)
+                    .transcribe_clip(clip)
                     .map_err(|error| format!("{error:#}"))
             }),
         )
@@ -885,9 +884,13 @@ pub(crate) fn held<'a>(
     selection: &crate::transcription::models::TranscriptionSelection,
 ) -> Option<&'a mut HeldModel> {
     #[cfg(target_os = "macos")]
-    let model = model
-        .active()
-        .filter(|model| matches!(model, crate::transcription::Transcriber::Gguf(_)))?;
+    let model = model.active().filter(|model| {
+        matches!(
+            model,
+            crate::transcription::Transcriber::Gguf(_)
+                | crate::transcription::Transcriber::NaraSar(_)
+        )
+    })?;
     model.matches_selection(selection).then_some(model)
 }
 

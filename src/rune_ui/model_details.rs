@@ -104,12 +104,15 @@ pub(super) fn section(ui: &Ui, p: Paint, model: &ModelDefinition) -> Option<El> 
             "languages",
             tr_named("Languages: {languages}", &[("languages", &languages)]),
         ))
-        .child(line(p, "memory", memory))
-        .child(line(
+        .child(line(p, "memory", memory));
+    if model.id == crate::transcription::models::TranscriptionModelId::ParakeetUltra {
+        section = section.child(line(
             p,
             "experimental",
             tr("Experimental: Hex has run it only on Linux (Vulkan) so far.").to_owned(),
-        ))
+        ));
+    }
+    section = section
         .child(
             text(details.attribution)
                 .key("attribution")
@@ -125,7 +128,9 @@ pub(super) fn section(ui: &Ui, p: Paint, model: &ModelDefinition) -> Option<El> 
                 .child(link(p, "source-link", tr("Source"), details.source_url))
                 .child(link(p, "license-link", tr("License"), details.license_url)),
         );
-    section = section.child(published(ui, p, details));
+    if !details.published.is_empty() {
+        section = section.child(published(ui, p, details));
+    }
     Some(section)
 }
 

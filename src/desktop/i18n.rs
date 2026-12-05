@@ -1397,6 +1397,8 @@ const TRANSLATIONS: &[(&str, [&str; 6])] = &[
     ("In the background", ["W tle", "在后台", "バックグラウンド", "Im Hintergrund", "En segundo plano", "У фоні"]),
     ("Dictation indicator", ["Wskaźnik dyktowania", "听写指示器", "音声入力インジケーター", "Diktatanzeige", "Indicador de dictado", "Індикатор диктування"]),
     ("Record your screen, draw on it, and talk over it with a shortcut", ["Nagrywaj ekran, rysuj na nim i komentuj go głosem za pomocą skrótu", "用快捷键录制屏幕、在上面绘制并配上讲解", "ショートカットで画面を録画し、描き込みながら話せます", "Bildschirm per Kürzel aufnehmen, darauf zeichnen und dazu sprechen", "Graba tu pantalla, dibuja sobre ella y coméntala con un atajo", "Записуйте екран, малюйте на ньому й коментуйте голосом за допомогою комбінації"]),
+    ("Burmese, English, and mixed speech offline. Powered by Nara SAR", ["Birmański, angielski i mowa mieszana offline. Napędzane przez Nara SAR", "离线支持缅甸语、英语及混合语音。由 Nara SAR 驱动", "ビルマ語・英語・混在音声をオフライン認識。Powered by Nara SAR", "Birmanisch, Englisch und gemischte Sprache offline. Powered by Nara SAR", "Birmano, inglés y habla mixta sin conexión. Con tecnología Nara SAR", "Бірманська, англійська та змішане мовлення офлайн. На базі Nara SAR"]),
+    ("Requires ./scripts/setup-nara-sar.sh", ["Wymaga ./scripts/setup-nara-sar.sh", "需要运行 ./scripts/setup-nara-sar.sh", "./scripts/setup-nara-sar.sh の実行が必要です", "Erfordert ./scripts/setup-nara-sar.sh", "Requiere ./scripts/setup-nara-sar.sh", "Потрібен запуск ./scripts/setup-nara-sar.sh"]),
 ];
 
 #[cfg(test)]

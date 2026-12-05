@@ -46,6 +46,7 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("sl", "Slovenian"),
     ("mk", "Macedonian"),
     ("fil", "Filipino"),
+    ("my", "Burmese"),
 ];
 
 /// Names for the other languages Whisper knows, which Settings lists only
@@ -98,7 +99,6 @@ const OTHER_LANGUAGES: &[(&str, &str)] = &[
     ("tk", "Turkmen"),
     ("sa", "Sanskrit"),
     ("lb", "Luxembourgish"),
-    ("my", "Burmese"),
     ("bo", "Tibetan"),
     ("tl", "Tagalog"),
     ("mg", "Malagasy"),

@@ -22,6 +22,7 @@ pub(crate) mod local_transcriber;
 pub(crate) mod model_benchmarks;
 pub(crate) mod model_details;
 pub(crate) mod models;
+pub(crate) mod nara_sar;
 pub(crate) mod pause_segmenter;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub(crate) mod preparation;
@@ -43,6 +44,8 @@ use crate::transcription::models::{
     ModelRuntime, TranscriptionModelId, TranscriptionSelection, validate,
 };
 #[cfg(target_os = "macos")]
+use crate::transcription::nara_sar::NaraSar;
+#[cfg(target_os = "macos")]
 pub use crate::transcription::transcript::{Transcript, TranscriptSegment};
 
 /// Silence after a Unified English clip (400 ms at 16 kHz), so the model
@@ -55,6 +58,7 @@ pub(crate) const UNIFIED_ENGLISH_TRAILING_SILENCE_SAMPLES: usize = 6_400;
 pub enum Transcriber {
     Gguf(Box<Parakeet>),
     AppleSpeech(AppleSpeech),
+    NaraSar(Box<NaraSar>),
 }
 
 #[cfg(target_os = "macos")]
@@ -76,6 +80,7 @@ impl Transcriber {
                 .map(Box::new)
                 .map(Self::Gguf),
             ModelRuntime::AppleSpeech => AppleSpeech::load(selection).map(Self::AppleSpeech),
+            ModelRuntime::NaraSar => NaraSar::load(selection).map(Box::new).map(Self::NaraSar),
         }
     }
 
@@ -83,15 +88,17 @@ impl Transcriber {
         match self {
             Self::Gguf(model) => model.matches_selection(selection),
             Self::AppleSpeech(model) => model.matches_selection(selection),
+            Self::NaraSar(model) => model.matches_selection(selection),
         }
     }
 
-    /// Brings an idle GGUF model's weights back before audio arrives (see
+    /// Brings an idle model's weights back before audio arrives (see
     /// [`Parakeet::prewarm`]). Apple Speech has no weights of Hex's to warm.
     pub fn prewarm(&mut self) -> Result<()> {
         match self {
             Self::Gguf(model) => model.prewarm(),
             Self::AppleSpeech(_) => Ok(()),
+            Self::NaraSar(model) => model.prewarm(),
         }
     }
 
@@ -104,6 +111,7 @@ impl Transcriber {
                 model.transcribe(&samples)
             }
             Self::AppleSpeech(model) => model.transcribe(&samples).map(|result| result.text),
+            Self::NaraSar(model) => model.transcribe(&samples),
         }
     }
 
@@ -138,6 +146,11 @@ impl Transcriber {
                     })
             }
             Self::AppleSpeech(model) => model.transcribe(&samples),
+            Self::NaraSar(model) => model.transcribe(&samples).map(|text| Transcript {
+                text,
+                segments: Vec::new(),
+                words: Vec::new(),
+            }),
         }
     }
 }
@@ -174,10 +187,12 @@ impl WarmTranscriber {
         })
     }
 
-    /// The selection of the warm model when it is a GGUF model.
+    /// The selection of the warm model when it is an unloadable local model
+    /// (GGUF weights or Nara SAR sidecar).
     pub(crate) fn gguf_selection(&self) -> Option<&TranscriptionSelection> {
         match &self.active {
             Some(Transcriber::Gguf(model)) => model.selection(),
+            Some(Transcriber::NaraSar(model)) => Some(model.selection()),
             _ => None,
         }
     }
@@ -219,6 +234,18 @@ impl WarmTranscriber {
     }
 
     pub fn activate(&mut self, selection: &TranscriptionSelection) -> Result<&mut Transcriber> {
+        if let Some(Transcriber::NaraSar(existing)) = &mut self.active
+            && selection.model == TranscriptionModelId::NaraSar
+        {
+            if !existing.matches_selection(selection) {
+                existing.prewarm()?;
+                existing.set_selection(selection.clone());
+            }
+            return Ok(self
+                .active
+                .as_mut()
+                .expect("activated transcriber must be available"));
+        }
         if !self
             .active
             .as_ref()
