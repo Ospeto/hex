@@ -69,9 +69,24 @@ const PARAKEET_ULTRA: ModelDetails = ModelDetails {
                            digest, dataset revision, and scorer versions unknown",
 };
 
+const NARA_SAR: ModelDetails = ModelDetails {
+    attribution: "Powered by Nara SAR. Burmese and English speech recognition fine-tuned from \
+                  Meta omniASR-CTC-300M (Apache-2.0).",
+    source_url: "https://huggingface.co/YeeNyunn/nara-sar",
+    license_url: "https://www.apache.org/licenses/LICENSE-2.0",
+    notice: "Nara SAR · Copyright 2026 Nara contributors (https://naraaudio.app). Upstream \
+             base model: Meta omniASR-CTC-300M (Copyright 2025 Meta Platforms, Inc. and \
+             affiliates, Apache-2.0). Portable Torch architecture follows fairseq2 \
+             (Copyright Meta Platforms, Inc. and affiliates, MIT).",
+    peak_memory: None,
+    published: &[],
+    published_conditions: "",
+};
+
 pub fn details(id: TranscriptionModelId) -> Option<&'static ModelDetails> {
     match id {
         TranscriptionModelId::ParakeetUltra => Some(&PARAKEET_ULTRA),
+        TranscriptionModelId::NaraSar => Some(&NARA_SAR),
         _ => None,
     }
 }
@@ -91,5 +106,20 @@ mod tests {
         assert_eq!(scored, languages);
         assert!(ultra.attribution.ends_with("(CC BY 4.0)."));
         assert!(details(TranscriptionModelId::ParakeetV3).is_none());
+    }
+
+    #[test]
+    fn nara_sar_carries_apache_attribution_and_upstream_notice() {
+        let nara = details(TranscriptionModelId::NaraSar).expect("Nara SAR details missing");
+        assert!(nara.attribution.starts_with("Powered by Nara SAR."));
+        assert!(nara.attribution.contains("Apache-2.0"));
+        assert_eq!(nara.source_url, "https://huggingface.co/YeeNyunn/nara-sar");
+        assert_eq!(
+            nara.license_url,
+            "https://www.apache.org/licenses/LICENSE-2.0"
+        );
+        assert!(nara.notice.contains("Nara contributors"));
+        assert!(nara.peak_memory.is_none());
+        assert!(nara.published.is_empty());
     }
 }

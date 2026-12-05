@@ -299,19 +299,32 @@ fn windows_shell_arguments(command_line: &str) -> String {
     format!("/d /s /c \"{command_line}\"")
 }
 
+/// Starts a child in its own process group without tying its lifetime to the
+/// calling thread, for long-lived workers moved across threads.
 #[cfg(unix)]
-fn own_process_group(command: &mut Command) {
+pub(crate) fn isolate_process_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
+}
+
+#[cfg(windows)]
+pub(crate) fn isolate_process_group(_command: &mut Command) {}
+
+#[cfg(unix)]
+fn own_process_group(command: &mut Command) {
+    isolate_process_group(command);
     // The direct child also ends with the thread that starts it (the script
     // worker), so it never outlives a Hex that stopped without cleaning up.
     #[cfg(target_os = "linux")]
-    // SAFETY: `prctl` is async-signal-safe and touches only the child.
-    unsafe {
-        command.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            Ok(())
-        });
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `prctl` is async-signal-safe and touches only the child.
+        unsafe {
+            command.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
     }
 }
 
@@ -361,14 +374,14 @@ pub struct ProcessTree {
 
 impl ProcessTree {
     #[cfg(unix)]
-    fn of(child: &Child) -> std::io::Result<Self> {
+    pub(crate) fn of(child: &Child) -> std::io::Result<Self> {
         Ok(Self {
             group: child.id() as libc::pid_t,
         })
     }
 
     #[cfg(windows)]
-    fn of(child: &Child) -> std::io::Result<Self> {
+    pub(crate) fn of(child: &Child) -> std::io::Result<Self> {
         let job = windows_job::Job::new()?;
         job.assign(child)?;
         Ok(Self {

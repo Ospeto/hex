@@ -775,7 +775,8 @@ fn transcription_action(
         crate::transcription::models::ModelRuntime::Gguf(_) => {
             crate::transcription::models::is_verified(model)
         }
-        crate::transcription::models::ModelRuntime::AppleSpeech => {
+        crate::transcription::models::ModelRuntime::AppleSpeech
+        | crate::transcription::models::ModelRuntime::NaraSar => {
             crate::transcription::models::is_installed(model, &selection.language)
         }
     };
@@ -1197,13 +1198,16 @@ fn stream_model_prepare_with(
     }
     let canceled = Arc::new(AtomicBool::new(false));
     let downloaded = Arc::new(AtomicU64::new(0));
-    let initial_stage = if matches!(
-        model.runtime,
-        crate::transcription::models::ModelRuntime::AppleSpeech
-    ) {
-        crate::transcription::models::ModelPreparationStage::Loading as u8
-    } else {
-        crate::transcription::models::ModelPreparationStage::Downloading as u8
+    let initial_stage = match model.runtime {
+        crate::transcription::models::ModelRuntime::AppleSpeech => {
+            crate::transcription::models::ModelPreparationStage::Loading as u8
+        }
+        crate::transcription::models::ModelRuntime::NaraSar => {
+            crate::transcription::models::ModelPreparationStage::Verifying as u8
+        }
+        crate::transcription::models::ModelRuntime::Gguf(_) => {
+            crate::transcription::models::ModelPreparationStage::Downloading as u8
+        }
     };
     let stage = Arc::new(AtomicU8::new(initial_stage));
     let (result_sender, result_receiver) = mpsc::sync_channel(1);
@@ -2415,5 +2419,18 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    #[test]
+    fn model_infos_includes_nara_sar_for_burmese() {
+        let models = model_infos("/models?language=my").unwrap();
+        let nara = models
+            .iter()
+            .find(|model| model.id == "nara_sar")
+            .expect("nara_sar missing from /models?language=my");
+        assert!(!nara.managed);
+        assert_eq!(nara.download_bytes, None);
+        assert_eq!(nara.languages, vec!["my", "en"]);
+        assert!(!nara.supports_language_detection);
     }
 }

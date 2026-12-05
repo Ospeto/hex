@@ -1068,6 +1068,8 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("In the background", "En arrière-plan"),
     ("Dictation indicator", "Indicateur de dictée"),
     ("Record your screen, draw on it, and talk over it with a shortcut", "Enregistrez l’écran, dessinez dessus et commentez-le avec un raccourci"),
+    ("Burmese, English, and mixed speech offline. Powered by Nara SAR", "Birman, anglais et parole mixte hors ligne. Propulsé par Nara SAR"),
+    ("Requires ./scripts/setup-nara-sar.sh", "Nécessite ./scripts/setup-nara-sar.sh"),
 ];
 
 #[cfg(test)]

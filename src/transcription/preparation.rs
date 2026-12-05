@@ -187,6 +187,8 @@ fn prepare_selection(
             } else {
                 crate::transcription::models::download_with_progress(model, canceled, progress)?;
             }
+        } else if matches!(model.runtime, ModelRuntime::NaraSar) {
+            crate::transcription::nara_sar::require_ready()?;
         }
         check_canceled()?;
         crate::transcription::speech_detector::prewarm();

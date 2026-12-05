@@ -276,6 +276,13 @@ fn model_row(ui: &Ui, p: Paint, entry: &Entry, language: &str) -> El {
             p.faint(),
         ));
     }
+    if matches!(def.runtime, ModelRuntime::NaraSar) && matches!(entry.state, State::NotDownloaded) {
+        copy = copy.child(line(
+            "note",
+            tr("Requires ./scripts/setup-nara-sar.sh").to_owned(),
+            p.faint(),
+        ));
+    }
     // Labs › Benchmark details: raw error rates with their provenance.
     if picker::benchmark_details_on(ui)
         && let Some(record) = transcription_models::benchmark(def)

@@ -50,6 +50,7 @@ pub enum TranscriptionModelId {
     NbWhisperMedium,
     GraniteSpeech5,
     AppleSpeech,
+    NaraSar,
     Custom(CustomModelId),
 }
 
@@ -86,6 +87,7 @@ impl TranscriptionModelId {
             Self::NbWhisperMedium => "nb_whisper_medium",
             Self::GraniteSpeech5 => "granite_speech_5",
             Self::AppleSpeech => "apple_speech",
+            Self::NaraSar => "nara_sar",
             Self::Custom(id) => id.as_str(),
         }
     }
@@ -124,6 +126,7 @@ impl FromStr for TranscriptionModelId {
             "nb_whisper_medium" => Ok(Self::NbWhisperMedium),
             "granite_speech_5" => Ok(Self::GraniteSpeech5),
             "apple_speech" => Ok(Self::AppleSpeech),
+            "nara_sar" => Ok(Self::NaraSar),
             _ => CustomModelId::parse(value)
                 .map(Self::Custom)
                 .ok_or_else(|| eyre!("unknown transcription model: {value}")),
@@ -223,6 +226,7 @@ pub enum VocabularyUse {
 pub enum ModelRuntime {
     Gguf(&'static GgufArtifact),
     AppleSpeech,
+    NaraSar,
 }
 
 pub struct GgufArtifact {
@@ -249,6 +253,7 @@ impl ModelDefinition {
     pub fn available(&self) -> bool {
         match (self.runtime, self.id) {
             (ModelRuntime::AppleSpeech, _) => false,
+            (ModelRuntime::NaraSar, _) => true,
             (ModelRuntime::Gguf(_), TranscriptionModelId::Custom(id)) => {
                 super::custom_models::usable(id)
             }
@@ -332,6 +337,7 @@ impl ModelDefinition {
     pub fn size_label(&self) -> String {
         match self.runtime {
             ModelRuntime::AppleSpeech => "Managed".into(),
+            ModelRuntime::NaraSar => "~430 MB".into(),
             ModelRuntime::Gguf(artifact) if artifact.bytes >= 1_000_000_000 => {
                 format!("{:.1} GB", artifact.bytes as f64 / 1_000_000_000.0)
             }
@@ -377,7 +383,7 @@ impl ModelDefinition {
     pub const fn download_bytes(&self) -> Option<u64> {
         match self.runtime {
             ModelRuntime::Gguf(artifact) => Some(artifact.bytes),
-            ModelRuntime::AppleSpeech => None,
+            ModelRuntime::AppleSpeech | ModelRuntime::NaraSar => None,
         }
     }
 }
@@ -613,6 +619,17 @@ pub const MODELS: &[ModelDefinition] = &[
         supports_language_detection: false,
     },
     ModelDefinition {
+        id: TranscriptionModelId::NaraSar,
+        name: "Nara SAR",
+        realtime: "CPU",
+        word_error_rate: None,
+        streams: false,
+        runtime: ModelRuntime::NaraSar,
+        languages: &["my", "en"],
+        accepts_language_hint: false,
+        supports_language_detection: false,
+    },
+    ModelDefinition {
         id: TranscriptionModelId::AppleSpeech,
         name: "Apple Speech",
         realtime: "On device",
@@ -652,7 +669,7 @@ pub fn all_models() -> Vec<&'static ModelDefinition> {
 pub(crate) fn choices_for_runtime(language: &str) -> Vec<ModelChoice> {
     use Recommendation::{Fastest, MostAccurate, Recommended, Vocabulary};
     use TranscriptionModelId::{
-        CohereTranscribe, GigaAmV3, IvritWhisperLargeV3Turbo, NbWhisperMedium,
+        CohereTranscribe, GigaAmV3, IvritWhisperLargeV3Turbo, NaraSar, NbWhisperMedium,
         ParakeetUnifiedEnglish, ParakeetV3, Qwen3Asr06B, SenseVoiceSmall, WhisperLargeV3Turbo,
     };
     let choices: &[(TranscriptionModelId, Recommendation)] = match language {
@@ -708,6 +725,7 @@ pub(crate) fn choices_for_runtime(language: &str) -> Vec<ModelChoice> {
             (CohereTranscribe, MostAccurate),
             (WhisperLargeV3Turbo, Vocabulary),
         ],
+        "my" => &[(NaraSar, Recommended), (WhisperLargeV3Turbo, Vocabulary)],
         language if PARAKEET_V3_LANGUAGES.contains(&language) => {
             &[(ParakeetV3, Recommended), (WhisperLargeV3Turbo, Vocabulary)]
         }
@@ -847,8 +865,12 @@ pub fn max_audio_chunk_samples(architecture: &str, max_audio_ms: i64) -> Option<
 }
 
 pub fn model_path(model: &ModelDefinition) -> Result<PathBuf> {
-    let ModelRuntime::Gguf(artifact) = model.runtime else {
-        bail!("{} is managed by macOS and has no model path", model.name);
+    let artifact = match model.runtime {
+        ModelRuntime::Gguf(artifact) => artifact,
+        ModelRuntime::AppleSpeech => {
+            bail!("{} is managed by macOS and has no model path", model.name);
+        }
+        ModelRuntime::NaraSar => return super::nara_sar::model_dir(),
     };
     let managed = models_dir()?.join(artifact.filename);
     // A catalog model another app downloaded (one already in use, or an
@@ -884,10 +906,14 @@ pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
         ModelRuntime::AppleSpeech => crate::apple_speech::AppleSpeech::is_ready(language),
         #[cfg(not(target_os = "macos"))]
         ModelRuntime::AppleSpeech => false,
+        ModelRuntime::NaraSar => super::nara_sar::is_ready(),
     }
 }
 
 pub fn is_verified(model: &ModelDefinition) -> bool {
+    if matches!(model.runtime, ModelRuntime::NaraSar) {
+        return super::nara_sar::is_ready();
+    }
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::status(id) == super::custom_models::Status::Ready;
     }
@@ -902,6 +928,9 @@ pub fn is_verified(model: &ModelDefinition) -> bool {
 
 pub fn verify_installed(model: &ModelDefinition, canceled: &AtomicBool) -> Result<PathBuf> {
     check_canceled(canceled)?;
+    if matches!(model.runtime, ModelRuntime::NaraSar) {
+        return Ok(super::nara_sar::require_ready()?.model_dir);
+    }
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::verify(id, canceled);
     }
@@ -939,8 +968,20 @@ pub fn remove_installed(model: &ModelDefinition) -> Result<()> {
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::remove(id);
     }
-    if !matches!(model.runtime, ModelRuntime::Gguf(_)) {
-        bail!("{} is managed by macOS and cannot be deleted", model.name);
+    match model.runtime {
+        ModelRuntime::Gguf(_) => {}
+        ModelRuntime::AppleSpeech => {
+            bail!("{} is managed by macOS and cannot be deleted", model.name);
+        }
+        ModelRuntime::NaraSar => {
+            bail!(
+                "{} is managed in {}; remove that directory to uninstall it",
+                model.name,
+                super::nara_sar::model_dir()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|_| "models/nara-sar".into())
+            );
+        }
     }
     let path = model_path(model)?;
     // A found file is only forgotten.
@@ -1093,8 +1134,16 @@ pub fn download_with_stage_progress(
     downloaded_bytes: &AtomicU64,
     stage: &AtomicU8,
 ) -> Result<PathBuf> {
-    let ModelRuntime::Gguf(artifact) = model.runtime else {
-        bail!("{} is installed and managed by macOS", model.name);
+    let artifact = match model.runtime {
+        ModelRuntime::Gguf(artifact) => artifact,
+        ModelRuntime::AppleSpeech => {
+            bail!("{} is installed and managed by macOS", model.name);
+        }
+        ModelRuntime::NaraSar => {
+            ModelPreparationStage::Verifying.store(stage);
+            let config = super::nara_sar::require_ready()?;
+            return Ok(config.model_dir);
+        }
     };
     // An import has nothing to download: Hex checks its own copy. A catalog
     // model another app already downloaded is checked and used where it is.
@@ -1663,7 +1712,9 @@ mod tests {
             .filter(|model| model.streams)
             .map(|model| match model.runtime {
                 ModelRuntime::Gguf(artifact) => artifact.variant,
-                ModelRuntime::AppleSpeech => panic!("a streaming model has a GGUF artifact"),
+                ModelRuntime::AppleSpeech | ModelRuntime::NaraSar => {
+                    panic!("a streaming model has a GGUF artifact")
+                }
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -1728,6 +1779,8 @@ mod tests {
             (TranscriptionModelId::Nemotron35Asr, "nemotron_3_5_asr"),
             (TranscriptionModelId::GigaAmV3, "gigaam_v3"),
             (TranscriptionModelId::NbWhisperMedium, "nb_whisper_medium"),
+            (TranscriptionModelId::GraniteSpeech5, "granite_speech_5"),
+            (TranscriptionModelId::NaraSar, "nara_sar"),
             (TranscriptionModelId::AppleSpeech, "apple_speech"),
         ] {
             assert_eq!(id.as_str(), name);
@@ -2360,5 +2413,52 @@ mod tests {
         assert_eq!(max_audio_chunk_samples("cohere_asr", 10_000), Some(160_000));
         assert_eq!(max_audio_chunk_samples("whisper", 0), None);
         assert_eq!(max_audio_chunk_samples("parakeet", 60_000), Some(960_000));
+    }
+
+    #[test]
+    fn nara_sar_roundtrips_wire_id_and_supports_burmese_and_english() {
+        let id = TranscriptionModelId::NaraSar;
+        assert_eq!(id.as_str(), "nara_sar");
+        assert_eq!(
+            "nara_sar".parse::<TranscriptionModelId>().unwrap(),
+            TranscriptionModelId::NaraSar
+        );
+        let serialized = serde_json::to_string(&id).unwrap();
+        assert_eq!(serialized, "\"nara_sar\"");
+        let parsed: TranscriptionModelId = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed, TranscriptionModelId::NaraSar);
+
+        let def = definition(TranscriptionModelId::NaraSar);
+        assert!(matches!(def.runtime, ModelRuntime::NaraSar));
+        assert!(!def.streams);
+        assert!(!def.accepts_language_hint);
+        assert!(!def.supports_language_detection);
+        assert!(def.supports_language("my"));
+        assert!(def.supports_language("en"));
+        assert_eq!(def.size_label(), "~430 MB");
+        assert_eq!(def.download_bytes(), None);
+        assert!(super::super::languages::LANGUAGES.contains(&("my", "Burmese")));
+
+        let my_choices = choices_for_runtime("my");
+        assert_eq!(my_choices[0].model.id, TranscriptionModelId::NaraSar);
+        assert_eq!(my_choices[0].recommendation, Recommendation::Recommended);
+        assert_eq!(
+            recommended_selection("my").model,
+            TranscriptionModelId::NaraSar
+        );
+
+        let my_picker = picker_models("my");
+        assert_eq!(my_picker[0].0.id, TranscriptionModelId::NaraSar);
+        assert_eq!(my_picker[0].1, Some(Recommendation::Recommended));
+        assert!(
+            picker_models("en")
+                .iter()
+                .any(|(m, _)| m.id == TranscriptionModelId::NaraSar)
+        );
+        validate(&TranscriptionSelection {
+            model: TranscriptionModelId::NaraSar,
+            language: "my".into(),
+        })
+        .unwrap();
     }
 }
