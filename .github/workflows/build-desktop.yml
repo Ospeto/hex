@@ -131,8 +131,13 @@ jobs:
       - name: Check the x86_64 CPU floor
         if: env.HEX_LINUX_ARCH == 'x86_64'
         run: |
-          bash .github/release/check-x86-baseline.sh "$RUNNER_TEMP/dist/hex-$HEX_VERSION-linux-$HEX_LINUX_LABEL" \
+          shopt -s nullglob
+          libs=(
             target/release/build/transcribe-cpp-sys-*/out/lib/libggml*.a
+            target/release/build/transcribe-cpp-sys/*/out/lib/libggml*.a
+          )
+          bash .github/release/check-x86-baseline.sh "$RUNNER_TEMP/dist/hex-$HEX_VERSION-linux-$HEX_LINUX_LABEL" \
+            "${libs[@]}"
       - id: upload
         uses: ./.github/release/upload
         with:
@@ -225,10 +230,15 @@ jobs:
         if: env.HEX_WINDOWS_ARCH == 'x86_64'
         shell: bash
         run: |
+          shopt -s nullglob
+          libs=(
+            source/target/x86_64-pc-windows-msvc/release/build/transcribe-cpp-sys-*/out/lib/ggml*.lib
+            source/target/x86_64-pc-windows-msvc/release/build/transcribe-cpp-sys/*/out/lib/ggml*.lib
+          )
           OBJDUMP="$(cygpath -u "$PROGRAMFILES")/LLVM/bin/llvm-objdump.exe" \
             bash source/.github/release/check-x86-baseline.sh \
             "$(cygpath -u "$RUNNER_TEMP")/dist/hex-$HEX_VERSION-windows-$HEX_WINDOWS_LABEL.exe" \
-            source/target/x86_64-pc-windows-msvc/release/build/transcribe-cpp-sys-*/out/lib/ggml*.lib
+            "${libs[@]}"
       - name: Check the executable needs no Visual C++ Redistributable or Vulkan loader
         shell: pwsh
         run: |
